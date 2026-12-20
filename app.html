@@ -1,0 +1,363 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Creative Calendar</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}">
+</head>
+<body>
+{% macro csrf_input() %}
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+{% endmacro %}
+
+{% macro member_select(selected) %}
+  <label>Assigned publisher
+    <select name="assignee" required>
+      {% for member in members %}
+        <option value="{{ member.id }}" {% if member.id == selected %}selected{% endif %}>
+          {{ member.name }} · {{ member.role }}
+        </option>
+      {% endfor %}
+    </select>
+  </label>
+{% endmacro %}
+
+{% macro captions(english='', arabic='') %}
+  <div class="form-grid">
+    <label>English caption
+      <textarea name="caption_en" rows="4" maxlength="5000">{{ english }}</textarea>
+    </label>
+    <label>Arabic caption
+      <textarea name="caption_ar" rows="4" maxlength="5000" dir="rtl" lang="ar">{{ arabic }}</textarea>
+    </label>
+  </div>
+{% endmacro %}
+
+{% if g.user and page not in ['login', 'join', 'error'] %}
+  <header class="topbar">
+    <a class="brand" href="{{ url_for('dashboard') }}"><span>CC</span> Creative Calendar</a>
+    <nav aria-label="Workspace">
+      <a href="{{ url_for('dashboard') }}" {% if page == 'calendar' %}aria-current="page"{% endif %}>Calendar</a>
+      <a href="{{ url_for('queue') }}" {% if page == 'queue' %}aria-current="page"{% endif %}>Approval queue</a>
+      <a href="{{ url_for('notifications') }}" {% if page == 'notifications' %}aria-current="page"{% endif %}>Inbox</a>
+      {% if g.user.role == 'admin' %}
+        <a href="{{ url_for('team') }}" {% if page == 'team' %}aria-current="page"{% endif %}>Team</a>
+      {% endif %}
+    </nav>
+    <div class="account">
+      <span>{{ g.user.name }} <small>{{ 'Super admin' if g.user.role == 'admin' else g.user.role|capitalize }}</small></span>
+      <form action="{{ url_for('logout') }}" method="post">
+        {{ csrf_input() }}
+        <button class="quiet">Sign out</button>
+      </form>
+    </div>
+  </header>
+{% endif %}
+
+<main class="{{ 'auth-shell' if page in ['login', 'join', 'error'] else 'shell' }}">
+  {% for category, message in get_flashed_messages(with_categories=true) %}
+    <p class="flash {{ category }}" role="{{ 'alert' if category == 'error' else 'status' }}">{{ message }}</p>
+  {% endfor %}
+
+  {% if page == 'login' %}
+    <section class="panel auth-card">
+      <div class="brand"><span>CC</span> Creative Calendar</div>
+      <h1>Welcome back</h1>
+      <p class="muted">Sign in to your team workspace.</p>
+      <form method="post" class="stack">
+        {{ csrf_input() }}
+        <label>Email<input name="email" type="email" autocomplete="username" required></label>
+        <label>Password<input name="password" type="password" autocomplete="current-password" required></label>
+        <button class="primary">Sign in</button>
+      </form>
+    </section>
+
+  {% elif page == 'join' %}
+    <section class="panel auth-card">
+      <div class="brand"><span>CC</span> Creative Calendar</div>
+      <h1>Join the team</h1>
+      <p class="muted">{{ invite.email }} · {{ invite.role|capitalize }}</p>
+      <form method="post" class="stack">
+        {{ csrf_input() }}
+        <label>Name<input name="name" maxlength="80" autocomplete="name" required></label>
+        <label>Password<input name="password" type="password" minlength="12" maxlength="128"
+                              autocomplete="new-password" required></label>
+        <p class="muted">Use at least 12 characters.</p>
+        <button class="primary">Create account</button>
+      </form>
+    </section>
+
+  {% elif page == 'calendar' %}
+    <section class="hero">
+      <div><h1>Content calendar</h1><p>See what’s approved, scheduled and published.</p></div>
+      <a class="button primary" href="{{ url_for('new_post') }}">＋ New submission</a>
+    </section>
+    <section class="metrics" aria-label="Workspace totals">
+      {% for status in ['pending', 'approved', 'scheduled', 'published'] %}
+        <article class="panel metric">
+          <span>{{ statuses[status] }}</span>
+          <strong>{{ counts.get(status, 0) }}</strong>
+        </article>
+      {% endfor %}
+    </section>
+    <section class="panel calendar">
+      <div class="toolbar">
+        <div>
+          <h2>{{ first.strftime('%B %Y') }}</h2>
+          <p class="muted">{{ zone }}</p>
+        </div>
+        <div class="actions">
+          <a class="button quiet" href="{{ url_for('dashboard', month=previous, channel=channel, assignee=assignee, campaign=campaign) }}" aria-label="Previous month">←</a>
+          <a class="button quiet" href="{{ url_for('dashboard', channel=channel, assignee=assignee, campaign=campaign) }}">Today</a>
+          <a class="button quiet" href="{{ url_for('dashboard', month=following, channel=channel, assignee=assignee, campaign=campaign) }}" aria-label="Next month">→</a>
+        </div>
+      </div>
+      <form class="filters" method="get">
+        <input type="hidden" name="month" value="{{ first.strftime('%Y-%m') }}">
+        <label>Channel<select name="channel">
+          <option value="">All channels</option>
+          {% for item in channels %}<option {% if channel == item %}selected{% endif %}>{{ item }}</option>{% endfor %}
+        </select></label>
+        <label>Assignee<select name="assignee">
+          <option value="">All teammates</option>
+          {% for item in members %}<option value="{{ item.id }}" {% if assignee == item.id|string %}selected{% endif %}>{{ item.name }}</option>{% endfor %}
+        </select></label>
+        <label>Campaign<select name="campaign">
+          <option value="">All campaigns</option>
+          {% for item in campaigns %}<option {% if campaign == item.campaign %}selected{% endif %}>{{ item.campaign }}</option>{% endfor %}
+        </select></label>
+        <button class="quiet">Apply filters</button>
+      </form>
+      <div class="calendar-scroll" tabindex="0" aria-label="Monthly schedule">
+        <table class="month">
+          <thead><tr>{% for label in weekday_names %}<th scope="col">{{ label }}</th>{% endfor %}</tr></thead>
+          <tbody>
+            {% for week in weeks %}
+            <tr>
+              {% for day in week %}
+                {% if day %}
+                  <td {% if today.year == first.year and today.month == first.month and today.day == day %}class="today"{% endif %}>
+                    <span class="day">{{ day }}</span>
+                    {% for post in by_day.get(day, []) %}
+                      <a class="calendar-post {{ post.status }}" href="{{ url_for('post_detail', post_id=post.id) }}">
+                        <small>{{ post.scheduled[11:] }} · {{ post.channel }}{% if post.status == 'published' %} · Live{% endif %}</small>
+                        <strong>{{ post.title }}</strong>
+                      </a>
+                    {% endfor %}
+                  </td>
+                {% else %}
+                  <td class="empty-day"></td>
+                {% endif %}
+              {% endfor %}
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% if not by_day %}
+        <p class="empty">No scheduled posts match this month and these filters.</p>
+      {% endif %}
+    </section>
+
+  {% elif page == 'queue' %}
+    <section class="hero">
+      <div><h1>Approval queue</h1><p>Review submissions and schedule approved creative.</p></div>
+      <a class="button primary" href="{{ url_for('new_post') }}">＋ New submission</a>
+    </section>
+    <section class="panel rows" aria-label="Submissions">
+      {% for post in posts %}
+        <a class="row" href="{{ url_for('post_detail', post_id=post.id) }}">
+          <div><strong>{{ post.title }}</strong>
+            <div class="muted">{{ post.channel }} · {{ post.author_name }}{% if post.campaign %} · {{ post.campaign }}{% endif %}</div>
+          </div>
+          <span class="badge {{ post.status }}">{{ statuses[post.status] }}</span>
+        </a>
+      {% else %}
+        <p class="empty">The queue is clear. New submissions will appear here.</p>
+      {% endfor %}
+    </section>
+
+  {% elif page == 'new' %}
+    <section class="hero"><div><h1>New submission</h1><p>Attach your creative and send it to the review team.</p></div></section>
+    <form class="panel form-card stack" method="post" enctype="multipart/form-data">
+      {{ csrf_input() }}
+      <div class="form-grid">
+        <label>Post title<input name="title" maxlength="120" required></label>
+        <label>Campaign<input name="campaign" maxlength="120" placeholder="Optional"></label>
+        <label>Channel<select name="channel">{% for item in channels %}<option>{{ item }}</option>{% endfor %}</select></label>
+        {{ member_select(g.user.id) }}
+        <label>Proposed date and time<input type="datetime-local" name="scheduled"><small>{{ zone }} · Optional</small></label>
+        <label>Creative files<input type="file" name="media" required multiple accept=".jpg,.jpeg,.png,.webp,.mp4,.webm,.mov">
+          <small>Up to 10 images or videos within the 100 MB submission limit</small>
+        </label>
+      </div>
+      {{ captions() }}
+      <div><button class="primary">Submit for approval</button></div>
+    </form>
+
+  {% elif page == 'post' %}
+    <section class="hero">
+      <div>
+        <span class="badge {{ post.status }}">{{ statuses[post.status] }}</span>
+        <h1>{{ post.title }}</h1>
+        <p>{{ post.channel }}{% if post.campaign %} · {{ post.campaign }}{% endif %}</p>
+      </div>
+      <a class="button quiet" href="{{ url_for('queue') }}">Approval queue</a>
+    </section>
+
+    <div class="detail-grid">
+      <section class="stack">
+        {% for revision in revisions %}
+          <article class="panel form-card stack">
+            <div>
+              <h2>Revision {{ loop.revindex }}{% if loop.first %} · Current{% endif %}</h2>
+              <p class="muted">{{ revision.author_name }} · {{ revision.created[:16]|replace('T', ' ') }} UTC</p>
+            </div>
+            {% if revision.caption_en or revision.caption_ar %}
+              <div class="caption-grid">
+                {% if revision.caption_en %}<p class="caption" dir="auto">{{ revision.caption_en }}</p>{% endif %}
+                {% if revision.caption_ar %}<p class="caption" dir="rtl" lang="ar">{{ revision.caption_ar }}</p>{% endif %}
+              </div>
+            {% endif %}
+            <div class="media-grid">
+              {% for asset in media_by_revision.get(revision.id, []) %}
+                <figure>
+                  {% if asset.kind == 'image' %}
+                    <img src="{{ url_for('media_file', media_id=asset.id) }}" alt="{{ asset.original }}" loading="lazy">
+                  {% else %}
+                    <video controls preload="metadata" src="{{ url_for('media_file', media_id=asset.id) }}"></video>
+                  {% endif %}
+                  <figcaption><a href="{{ url_for('media_file', media_id=asset.id, download=1) }}">{{ asset.original }} ↓</a></figcaption>
+                </figure>
+              {% endfor %}
+            </div>
+          </article>
+        {% endfor %}
+
+        {% if post.status == 'changes' and g.user.id == post.author %}
+          <form class="panel form-card stack" action="{{ url_for('post_action', post_id=post.id) }}" method="post" enctype="multipart/form-data">
+            {{ csrf_input() }}
+            <input type="hidden" name="action" value="revise">
+            <h2>Submit a revision</h2>
+            {{ captions(revisions[0].caption_en, revisions[0].caption_ar) }}
+            <label>Replacement creative files
+              <input type="file" name="media" multiple accept=".jpg,.jpeg,.png,.webp,.mp4,.webm,.mov">
+              <small>Leave empty to reuse the current assets. Upload a full replacement set to change the assets.</small>
+            </label>
+            <div><button class="primary">Resubmit for review</button></div>
+          </form>
+        {% endif %}
+
+        <section class="panel form-card stack">
+          <h2>Activity</h2>
+          {% for event in events %}
+            <div class="event">
+              <strong>{{ event.name }}</strong>
+              <small>{{ event.created[:16]|replace('T', ' ') }} UTC</small>
+              <p>{{ event.message }}</p>
+            </div>
+          {% endfor %}
+        </section>
+      </section>
+
+      <aside class="stack">
+        <section class="panel form-card stack">
+          <h2>Publishing details</h2>
+          <dl>
+            <dt>Submitted by</dt><dd>{{ post.author_name }}</dd>
+            <dt>Assigned to</dt><dd>{{ post.assignee_name }}</dd>
+            <dt>{{ 'Proposed time' if post.status in ['pending', 'changes'] else 'Scheduled time' }}</dt>
+            <dd>{{ post.scheduled|replace('T', ' ') if post.scheduled else 'Unassigned' }}</dd>
+          </dl>
+          {% if post.published_url %}
+            <a class="button quiet" href="{{ post.published_url }}" target="_blank" rel="noopener noreferrer">View live post ↗</a>
+          {% endif %}
+        </section>
+
+        {% if reviewer and post.status in ['pending', 'approved', 'scheduled'] %}
+          <form class="panel form-card stack" action="{{ url_for('post_action', post_id=post.id) }}" method="post">
+            {{ csrf_input() }}
+            <input type="hidden" name="action" value="{{ 'approve' if post.status == 'pending' else 'schedule' }}">
+            <h2>{{ 'Approve submission' if post.status == 'pending' else 'Schedule post' }}</h2>
+            {{ member_select(post.assignee) }}
+            <label>Date and time
+              <input name="scheduled" type="datetime-local" value="{{ post.scheduled }}" {% if post.status != 'pending' %}required{% endif %}>
+              <small>{{ zone }}{% if post.status == 'pending' %} · Optional if no date was proposed{% endif %}</small>
+            </label>
+            <button class="primary">{{ 'Approve' if post.status == 'pending' else 'Save schedule' }}</button>
+          </form>
+        {% endif %}
+
+        {% if reviewer and post.status == 'pending' %}
+          <form class="panel form-card stack" action="{{ url_for('post_action', post_id=post.id) }}" method="post">
+            {{ csrf_input() }}
+            <input type="hidden" name="action" value="changes">
+            <label>Revision notes<textarea name="note" rows="3" maxlength="2000" required></textarea></label>
+            <button class="quiet">Request changes</button>
+          </form>
+        {% endif %}
+
+        {% if post.status == 'scheduled' and (reviewer or g.user.id == post.assignee) %}
+          <form class="panel form-card stack" action="{{ url_for('post_action', post_id=post.id) }}" method="post">
+            {{ csrf_input() }}
+            <input type="hidden" name="action" value="publish">
+            <label>Live post link<input name="published_url" type="url" maxlength="2000" placeholder="Optional"></label>
+            <button class="primary">Mark as published</button>
+          </form>
+        {% endif %}
+      </aside>
+    </div>
+
+  {% elif page == 'team' %}
+    <section class="hero"><div><h1>Team</h1><p>Invite reviewers and creators to your workspace.</p></div></section>
+    <div class="detail-grid">
+      <section class="panel rows" aria-label="Team members">
+        {% for member in members %}
+          <div class="row">
+            <div><strong>{{ member.name }}</strong><div class="muted">{{ member.email }}</div></div>
+            <span class="badge">{{ 'Super admin' if member.role == 'admin' else member.role|capitalize }}</span>
+          </div>
+        {% endfor %}
+      </section>
+      <form method="post" class="panel form-card stack">
+        {{ csrf_input() }}
+        <h2>Invite a teammate</h2>
+        <label>Email<input name="email" type="email" maxlength="254" required></label>
+        <label>Role<select name="role"><option value="creator">Creator</option><option value="manager">Marketing manager</option></select></label>
+        <button class="primary">Create invite link</button>
+        {% if invite_link %}
+          <label>Share this one-use link<input aria-label="Invitation link" value="{{ invite_link }}" readonly></label>
+          <small>Expires in seven days. Creating a new invite for this email replaces the previous one.</small>
+        {% endif %}
+      </form>
+    </div>
+
+  {% elif page == 'notifications' %}
+    <section class="hero">
+      <div><h1>Inbox</h1><p>Review, approval and scheduling updates.</p></div>
+      <form action="{{ url_for('read_notifications') }}" method="post">
+        {{ csrf_input() }}
+        <button class="quiet">Mark all as read</button>
+      </form>
+    </section>
+    <section class="panel rows" aria-label="Notifications">
+      {% for item in items %}
+        <a class="row" href="{{ url_for('post_detail', post_id=item.post) }}">
+          <strong>{{ item.message }}</strong>{% if not item.seen %}<span class="badge pending">New</span>{% endif %}
+        </a>
+      {% else %}
+        <p class="empty">You’re caught up.</p>
+      {% endfor %}
+    </section>
+
+  {% elif page == 'error' %}
+    <section class="panel auth-card">
+      <h1>Upload limit exceeded</h1>
+      <p>{{ error }}</p>
+      <a class="button quiet" href="{{ url_for('dashboard') }}">Back to calendar</a>
+    </section>
+  {% endif %}
+</main>
+</body>
+</html>
